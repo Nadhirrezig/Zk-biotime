@@ -159,6 +159,15 @@ Tables use `QTableView` + `QAbstractTableModel` + `QSortFilterProxyModel`.
   reintroduce it. Only the 4 cards were restyled: icon tile + label + number + hint, soft
   shadow, selected = tinted card with solid tile (`ui/stat_cards.py` only).
 
+## Decisions (session 4, packaging)
+- Deliverable: **one single windowed `ZKPresence.exe`**, built on the user's Windows PC with
+  `build.bat` (PyInstaller cannot cross-compile from Linux). No icon/version/guide requested.
+- `packaging/zkreport.spec` names `psycopg_binary` submodules and Windows keyring backends
+  explicitly (both are loaded dynamically). `packaging/launcher.py` writes startup crashes to
+  `%APPDATA%\ZKReport\crash.log` and shows them (no console in a windowed exe).
+- The same spec was verified on Linux: frozen binary loads the binary libpq driver, tzdata,
+  keyring and the full UI, and starts without errors.
+
 ## Code map
 - `src/zkreport/engine/`: pure Python (guarded by `tests/test_engine_purity.py`).
 - `src/zkreport/store/`: SQLite settings (`settings_store.py`, seeds in `seed.py`), keyring.
