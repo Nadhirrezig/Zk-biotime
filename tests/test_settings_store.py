@@ -128,3 +128,51 @@ def test_old_database_gets_emp_code_column(tmp_path):
     (period,) = s.periods()                 # user data kept, not re-seeded
     assert (period.department, period.emp_code) == ("Gardiennage", None)
     s.close()
+
+
+def _old_install(tmp_path, gard_start, gard_end, name="old.db"):
+    """A settings file as left by earlier versions: one Gardiennage shift `GARD`."""
+    import sqlite3
+    path = tmp_path / name
+    SettingsStore(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM shifts WHERE code IN ('GARD_J', 'GARD_N')")
+        db.execute("INSERT INTO shifts VALUES ('GARD', 'Gardiennage', ?, ?)",
+                   (gard_start, gard_end))
+        db.execute("DELETE FROM schedule_periods WHERE department = 'Gardiennage'")
+        db.execute("INSERT INTO schedule_periods(department, name, shift_codes, weekdays)"
+                   " VALUES ('Gardiennage', 'Gardiennage', 'GARD', '0,1,2,3,4,5,6')")
+        db.execute("DELETE FROM meta WHERE key = 'migration_gardiennage_2_shifts'")
+    return path
+
+
+@pytest.mark.parametrize("start, end", [("18:00", "06:00"), ("06:00", "18:00")])
+def test_upgrade_splits_old_gardiennage(tmp_path, start, end):
+    path = _old_install(tmp_path, start, end)
+    s = SettingsStore(path)
+    codes = {x.code: (x.start, x.end) for x in s.shifts()}
+    assert "GARD" not in codes
+    assert codes["GARD_J"] == (time(6), time(18)) and codes["GARD_N"] == (time(18), time(6))
+    guard = [p for p in s.periods() if p.department == "Gardiennage"]
+    assert {(p.emp_code, p.shift_codes) for p in guard} == {
+        (None, ("GARD_N",)), ("223", ("GARD_J",))}
+    assert {x.code for x in s.shifts()} >= {"ADM", "PRD_N"}       # rest untouched
+    s.close()
+
+
+def test_upgrade_runs_once(tmp_path):
+    path = _old_install(tmp_path, "18:00", "06:00")
+    s = SettingsStore(path)
+    s.save_schedule(s.shifts(), [p for p in s.periods() if not p.emp_code], s.holidays())
+    s.close()
+    s = SettingsStore(path)                     # user removed Ali's planning: not re-added
+    assert not any(p.emp_code for p in s.periods())
+    s.close()
+
+
+def test_upgrade_leaves_custom_setups_alone(tmp_path):
+    path = _old_install(tmp_path, "07:00", "19:00")   # hours changed by hand
+    s = SettingsStore(path)
+    assert "GARD" in {x.code for x in s.shifts()}
+    assert not any(p.emp_code for p in s.periods())
+    s.close()

@@ -176,8 +176,12 @@ Tables use `QTableView` + `QAbstractTableModel` + `QSortFilterProxyModel`.
 - **Per-employee plannings**: `SchedulePeriod.emp_code`; an employee with own periods no
   longer follows the department's (`engine/scheduling.py: periods_for`). Edited in
   Paramètres > Horaires ("S'applique à : département / employé"). SQLite column added by
-  `SettingsStore._migrate()` (existing installs keep their data; seeds run only once, so
-  existing installs must set the guard plannings in Paramètres).
+  `SettingsStore._migrate()` (existing installs keep their data).
+- **Upgrade of existing installs** (seeds run only once): `SettingsStore._migrate_data()`
+  runs one-time data upgrades tracked in `meta`. `_split_gardiennage` converts the old single
+  `GARD` shift (18-06 or 06-18) into `GARD_N` for the department + `GARD_J` for 223, only
+  if that old setup is untouched; custom setups are left alone. Verified by opening a
+  settings file created by the previous build (commit 914d881).
 - Seeds: shifts `GARD_J` 06–18 and `GARD_N` 18–06; Gardiennage department = `GARD_N`,
   employee 223 = `GARD_J`. Test data: `tests/fixtures/gardiennage_punches.csv`
   (`tools/build_gardiennage_fixture.py`, from `docs/checks.txt`).

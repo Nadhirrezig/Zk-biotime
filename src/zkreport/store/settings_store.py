@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
 
@@ -80,6 +81,7 @@ class SettingsStore:
         self._db.executescript(SCHEMA)
         self._migrate()
         self._seed()
+        self._migrate_data()
 
     def close(self) -> None:
         self._db.close()
@@ -90,6 +92,44 @@ class SettingsStore:
         if "emp_code" not in columns:  # per-employee plannings (session 5)
             with self._db:
                 self._db.execute("ALTER TABLE schedule_periods ADD COLUMN emp_code TEXT")
+
+    # -- one-time data upgrades for installs seeded by older versions ------------
+    def _migrate_data(self) -> None:
+        key = "migration_gardiennage_2_shifts"
+        done = self._db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone()
+        if done:
+            return
+        with self._db:
+            self._split_gardiennage()
+            self._db.execute("INSERT INTO meta(key, value) VALUES (?, '1')", (key,))
+
+    def _split_gardiennage(self) -> None:
+        """Older versions had one Gardiennage shift `GARD` (18-06, or 06-18 if edited by
+        hand). The client confirmed two fixed shifts: department = night, Ali (223) = day.
+        Applied only when that old setup is untouched; any other setup is left alone."""
+        shifts = {s.code: s for s in self.shifts()}
+        gard = shifts.get("GARD")
+        if gard is None or "GARD_J" in shifts or "GARD_N" in shifts:
+            return
+        if (gard.start, gard.end) not in ((time(18), time(6)), (time(6), time(18))):
+            return
+        periods = self.periods()
+        if any(p.emp_code for p in periods):
+            return
+        guard_periods = [p for p in periods if "GARD" in p.shift_codes]
+        if not guard_periods or any(p.shift_codes != ("GARD",) for p in guard_periods):
+            return
+        new_shifts = [s for s in shifts.values() if s.code != "GARD"] + [
+            ShiftDef("GARD_J", "Gardiennage jour", time(6), time(18)),
+            ShiftDef("GARD_N", "Gardiennage nuit", time(18), time(6)),
+        ]
+        new_periods = [replace(p, shift_codes=("GARD_N",), name=p.name or "Gardiennage nuit")
+                       if p in guard_periods else p for p in periods]
+        department = guard_periods[0].department
+        new_periods.append(SchedulePeriod(department, ("GARD_J",), frozenset(range(7)),
+                                          name="Ali Khadhraoui : jour", emp_code="223"))
+        self._write_shifts(new_shifts)
+        self._write_periods(new_periods)
 
     # -- seeding ---------------------------------------------------------------
     def _seed(self) -> None:
