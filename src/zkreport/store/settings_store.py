@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS schedule_periods (
     weekdays TEXT NOT NULL,
     valid_from TEXT,
     valid_to TEXT,
-    priority INTEGER NOT NULL DEFAULT 0
+    priority INTEGER NOT NULL DEFAULT 0,
+    emp_code TEXT
 );
 CREATE TABLE IF NOT EXISTS holidays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,10 +78,18 @@ class SettingsStore:
         self._db = sqlite3.connect(str(path))
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(SCHEMA)
+        self._migrate()
         self._seed()
 
     def close(self) -> None:
         self._db.close()
+
+    # -- schema migrations (app-owned SQLite only) -------------------------------
+    def _migrate(self) -> None:
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(schedule_periods)")}
+        if "emp_code" not in columns:  # per-employee plannings (session 5)
+            with self._db:
+                self._db.execute("ALTER TABLE schedule_periods ADD COLUMN emp_code TEXT")
 
     # -- seeding ---------------------------------------------------------------
     def _seed(self) -> None:
@@ -144,8 +153,9 @@ class SettingsStore:
     # -- schedule periods ------------------------------------------------------
     def periods(self) -> list[SchedulePeriod]:
         rows = self._db.execute(
-            "SELECT department, name, shift_codes, weekdays, valid_from, valid_to, priority "
-            "FROM schedule_periods ORDER BY department, priority, id"
+            "SELECT department, name, shift_codes, weekdays, valid_from, valid_to, priority, "
+            "emp_code FROM schedule_periods "
+            "ORDER BY emp_code IS NOT NULL, department, emp_code, priority, id"
         )
         return [
             SchedulePeriod(
@@ -156,19 +166,20 @@ class SettingsStore:
                 valid_to=_parse_md(vt),
                 priority=prio,
                 name=name,
+                emp_code=emp or None,
             )
-            for dept, name, codes, days, vf, vt, prio in rows
+            for dept, name, codes, days, vf, vt, prio, emp in rows
         ]
 
     def _write_periods(self, periods) -> None:
         self._db.execute("DELETE FROM schedule_periods")
         self._db.executemany(
             "INSERT INTO schedule_periods(department, name, shift_codes, weekdays, "
-            "valid_from, valid_to, priority) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "valid_from, valid_to, priority, emp_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (p.department, p.name, ",".join(p.shift_codes),
                  ",".join(str(d) for d in sorted(p.weekdays)),
-                 _md(p.valid_from), _md(p.valid_to), p.priority)
+                 _md(p.valid_from), _md(p.valid_to), p.priority, p.emp_code or None)
                 for p in periods
             ],
         )
@@ -194,6 +205,8 @@ class SettingsStore:
         if any(not c.strip() for c in codes):
             raise ValueError("Code d'équipe vide")
         for p in periods:
+            if not (p.department or "").strip() and not (p.emp_code or "").strip():
+                raise ValueError(f"Planning « {p.name} » : choisissez un département ou un employé")
             unknown = [c for c in p.shift_codes if c not in codes]
             if unknown:
                 raise ValueError(f"Planning « {p.name or p.department} » : équipe inconnue {unknown}")

@@ -107,7 +107,9 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         departments = [r.department for r in self.daily.report.results] \
             if self.daily.report else []
-        dialog = SettingsDialog(self.store, departments, self)
+        employees = sorted({(r.emp_code, fr.employee_label(r.name, r.emp_code), r.department)
+                            for r in self.daily.report.results}) if self.daily.report else []
+        dialog = SettingsDialog(self.store, departments, self, employees=employees)
         if dialog.exec():
             self._apply_settings()
             self.refresh()

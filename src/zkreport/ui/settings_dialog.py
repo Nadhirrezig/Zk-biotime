@@ -7,6 +7,8 @@ from zoneinfo import available_timezones
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QButtonGroup,
+    QRadioButton,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
@@ -79,17 +81,40 @@ def _table(headers: list[str]) -> QTableWidget:
 
 
 class PeriodDialog(QDialog):
-    """Add/edit one department schedule period."""
+    """Add/edit one schedule period, for a whole department or for one employee."""
 
     def __init__(self, shift_codes: list[tuple[str, str]], departments: list[str],
-                 period: SchedulePeriod | None = None, parent=None):
+                 period: SchedulePeriod | None = None, parent=None,
+                 employees: list[tuple[str, str, str]] | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Planning de département")
+        self.setWindowTitle("Planning")
         self.result_period: SchedulePeriod | None = None
+        self._employees = {code: (label, dept) for code, label, dept in employees or []}
 
+        self.for_department = QRadioButton("Un département")
+        self.for_employee = QRadioButton("Un employé (remplace le planning de son département)")
+        self.for_department.setChecked(True)
+        target_group = QButtonGroup(self)
+        target_group.addButton(self.for_department)
+        target_group.addButton(self.for_employee)
         self.department = QComboBox()
         self.department.setEditable(True)
         self.department.addItems(departments)
+        self.employee = QComboBox()
+        self.employee.setEditable(True)
+        self.employee.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.employee.lineEdit().setPlaceholderText("Matricule ou nom…")
+        for code, (label, _dept) in sorted(self._employees.items(),
+                                           key=lambda kv: kv[1][0].casefold()):
+            self.employee.addItem(f"{code} – {label}", code)
+        self.employee.setCurrentIndex(-1)
+        self.for_department.toggled.connect(self._update_target)
+        target = QVBoxLayout()
+        target.setSpacing(4)
+        target.addWidget(self.for_department)
+        target.addWidget(self.department)
+        target.addWidget(self.for_employee)
+        target.addWidget(self.employee)
         self.name = QLineEdit()
 
         days_box = QWidget()
@@ -125,7 +150,7 @@ class PeriodDialog(QDialog):
                                               "l'emporte (ex. horaire d'été = 10).")
 
         form = QFormLayout()
-        form.addRow("Département", self.department)
+        form.addRow("S'applique à", target)
         form.addRow("Libellé", self.name)
         form.addRow("Jours travaillés", days_box)
         form.addRow("Équipe(s)", self.shifts)
@@ -134,7 +159,9 @@ class PeriodDialog(QDialog):
         form.addRow("Priorité", self.priority)
         help_text = QLabel(
             "Plusieurs équipes cochées = rotation : l'équipe est choisie automatiquement "
-            "d'après les pointages. Les jours non cochés sont des jours de repos.")
+            "d'après les pointages. Les jours non cochés sont des jours de repos.\n"
+            "Un employé qui a son propre planning ne suit plus celui de son département "
+            "(ex. un gardien de jour dans un service de nuit).")
         help_text.setWordWrap(True)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                    | QDialogButtonBox.StandardButton.Cancel)
@@ -147,6 +174,13 @@ class PeriodDialog(QDialog):
 
         if period:
             self.department.setCurrentText(period.department)
+            if period.emp_code:
+                self.for_employee.setChecked(True)
+                index = self.employee.findData(period.emp_code)
+                if index >= 0:
+                    self.employee.setCurrentIndex(index)
+                else:
+                    self.employee.setEditText(period.emp_code)
             self.name.setText(period.name)
             for d, check in enumerate(self.day_checks):
                 check.setChecked(d in period.weekdays)
@@ -161,12 +195,34 @@ class PeriodDialog(QDialog):
             self.priority.setValue(period.priority)
         self.valid_from.setEnabled(self.seasonal.isChecked())
         self.valid_to.setEnabled(self.seasonal.isChecked())
+        self._update_target()
+
+    def _update_target(self, *args) -> None:
+        by_department = self.for_department.isChecked()
+        self.department.setEnabled(by_department)
+        self.employee.setEnabled(not by_department)
+
+    def selected_emp_code(self) -> str:
+        """Matricule from the list, or typed directly ("187" or "187 – Nom")."""
+        index = self.employee.currentIndex()
+        text = self.employee.currentText().strip()
+        if index >= 0 and self.employee.itemText(index) == text:
+            return self.employee.itemData(index)
+        return text.split("–")[0].strip()
 
     def _accept(self) -> None:
         try:
-            department = self.department.currentText().strip()
-            if not department:
-                raise ValueError("Département obligatoire")
+            emp_code = None
+            if self.for_employee.isChecked():
+                emp_code = self.selected_emp_code()
+                if not emp_code:
+                    raise ValueError("Choisissez un employé (ou saisissez son matricule)")
+                # Keep the employee's department for display; empty if unknown.
+                department = self._employees.get(emp_code, ("", ""))[1]
+            else:
+                department = self.department.currentText().strip()
+                if not department:
+                    raise ValueError("Département obligatoire")
             weekdays = frozenset(d for d, c in enumerate(self.day_checks) if c.isChecked())
             if not weekdays:
                 raise ValueError("Cochez au moins un jour travaillé")
@@ -186,18 +242,24 @@ class PeriodDialog(QDialog):
             department=department, shift_codes=codes, weekdays=weekdays,
             valid_from=valid_from, valid_to=valid_to,
             priority=self.priority.value(), name=self.name.text().strip(),
+            emp_code=emp_code,
         )
         self.accept()
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, store: SettingsStore, departments: list[str] | None = None, parent=None):
+    def __init__(self, store: SettingsStore, departments: list[str] | None = None, parent=None,
+                 employees: list[tuple[str, str, str]] | None = None):
+        """`employees`: [(matricule, nom, département)] known from the last load."""
         super().__init__(parent)
+        self._employees = list(employees or [])
+        self._employee_labels = {code: label for code, label, _ in self._employees}
         self.setWindowTitle("Paramètres")
         self.resize(900, 640)
         self.store = store
         self._departments = sorted(
-            set(departments or []) | {p.department for p in store.periods()}, key=str.casefold)
+            set(departments or []) | {p.department for p in store.periods() if not p.emp_code},
+            key=str.casefold)
         self._periods: list[SchedulePeriod] = list(store.periods())
         self._runner = JobRunner(self)
         self._runner.done.connect(self._on_test_done)
@@ -314,7 +376,7 @@ class SettingsDialog(QDialog):
         shift_layout.addWidget(add_shift, 1, 0)
         shift_layout.addWidget(del_shift, 1, 1)
 
-        self.period_table = _table(["Département", "Libellé", "Jours", "Équipes",
+        self.period_table = _table(["S'applique à", "Libellé", "Jours", "Équipes",
                                     "Période", "Priorité"])
         self.period_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.period_table.doubleClicked.connect(lambda _: self._edit_period())
@@ -325,7 +387,8 @@ class SettingsDialog(QDialog):
         edit_period.clicked.connect(lambda: self._edit_period())
         del_period = QPushButton("Supprimer")
         del_period.clicked.connect(self._delete_period)
-        period_box = QGroupBox("Plannings par département (jours non couverts = repos)")
+        period_box = QGroupBox("Plannings par département ou par employé "
+                               "(jours non couverts = repos)")
         period_layout = QGridLayout(period_box)
         period_layout.addWidget(self.period_table, 0, 0, 1, 4)
         period_layout.addWidget(add_period, 1, 0)
@@ -395,7 +458,11 @@ class SettingsDialog(QDialog):
             if p.valid_from and p.valid_to:
                 season = (f"{p.valid_from[1]:02d}/{p.valid_from[0]:02d} → "
                           f"{p.valid_to[1]:02d}/{p.valid_to[0]:02d}")
-            values = (p.department, p.name, fr.weekdays_label(p.weekdays),
+            target = p.department
+            if p.emp_code:
+                label = self._employee_labels.get(p.emp_code, "")
+                target = f"Employé {p.emp_code}" + (f" – {label}" if label else "")
+            values = (target, p.name, fr.weekdays_label(p.weekdays),
                       ", ".join(p.shift_codes), season, str(p.priority))
             for col, value in enumerate(values):
                 self.period_table.setItem(row, col, QTableWidgetItem(value))
@@ -409,7 +476,8 @@ class SettingsDialog(QDialog):
         if not new and row < 0:
             return
         dialog = PeriodDialog(self._current_shift_codes(), self._departments,
-                              None if new else self._periods[row], self)
+                              None if new else self._periods[row], self,
+                              employees=self._employees)
         if dialog.exec() and dialog.result_period:
             if new:
                 self._periods.append(dialog.result_period)

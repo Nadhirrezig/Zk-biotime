@@ -59,8 +59,10 @@ MonthDay = tuple[int, int]
 
 @dataclass(frozen=True)
 class SchedulePeriod:
-    """Which shift(s) a department works on given weekdays, optionally within a yearly
-    month-day range. Several shift codes = rotating, the engine picks per punch."""
+    """Which shift(s) a department (or one employee) works on given weekdays, optionally
+    within a yearly month-day range. Several shift codes = rotating, the engine picks per
+    punch. A period with `emp_code` targets that employee only; an employee who has such
+    periods no longer follows the department's periods."""
 
     department: str
     shift_codes: tuple[str, ...]
@@ -69,6 +71,7 @@ class SchedulePeriod:
     valid_to: MonthDay | None = None
     priority: int = 0
     name: str = ""
+    emp_code: str | None = None
 
     def applies(self, day: date) -> bool:
         if day.weekday() not in self.weekdays:

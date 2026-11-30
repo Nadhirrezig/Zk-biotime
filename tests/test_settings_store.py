@@ -22,7 +22,7 @@ def test_seeded_defaults(store):
     assert config.timezone == "Africa/Tunis"
     assert config.rules.duplicate_window_min == 5
     assert config.excluded_emp_codes == frozenset({"1"})
-    assert {s.code for s in config.shifts} >= {"ADM", "PRD_N", "GARD"}
+    assert {s.code for s in config.shifts} >= {"ADM", "PRD_N", "GARD_J", "GARD_N"}
     assert {p.department for p in config.periods} == {"Administration", "Production", "Gardiennage"}
     assert any(h.name.startswith("Fête de la République") and h.recurring for h in config.holidays)
 
@@ -95,4 +95,36 @@ def test_removed_settings_are_purged(tmp_path):
         db.execute("INSERT INTO settings(key, value) VALUES ('late_tolerance_min', '10')")
     s = SettingsStore(path)
     assert "late_tolerance_min" not in s.all_settings()
+    s.close()
+
+
+def test_seeded_gardiennage_plannings(store):
+    periods = [p for p in store.periods() if p.department == "Gardiennage"]
+    assert {(p.emp_code, p.shift_codes) for p in periods} == {
+        (None, ("GARD_N",)), ("223", ("GARD_J",))}
+
+
+def test_employee_period_round_trip_and_validation(store):
+    own = SchedulePeriod("", ("ADM",), frozenset({0}), name="Perso", emp_code="187")
+    store.save_schedule(store.shifts(), [own], [])
+    assert store.periods() == [own]
+    with pytest.raises(ValueError):
+        store.save_schedule(store.shifts(), [SchedulePeriod("", ("ADM",), frozenset({0}))], [])
+
+
+def test_old_database_gets_emp_code_column(tmp_path):
+    import sqlite3
+    path = tmp_path / "v1.db"
+    with sqlite3.connect(path) as db:  # schedule_periods as created by earlier versions
+        db.execute("CREATE TABLE schedule_periods (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                   " department TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',"
+                   " shift_codes TEXT NOT NULL, weekdays TEXT NOT NULL, valid_from TEXT,"
+                   " valid_to TEXT, priority INTEGER NOT NULL DEFAULT 0)")
+        db.execute("INSERT INTO schedule_periods(department, shift_codes, weekdays)"
+                   " VALUES ('Gardiennage', 'GARD', '0,1,2,3,4,5,6')")
+        db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("INSERT INTO meta VALUES ('seeded', '1')")
+    s = SettingsStore(path)
+    (period,) = s.periods()                 # user data kept, not re-seeded
+    assert (period.department, period.emp_code) == ("Gardiennage", None)
     s.close()

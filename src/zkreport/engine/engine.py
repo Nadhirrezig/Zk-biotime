@@ -44,7 +44,7 @@ def compute(
             continue
         instances = []
         for day in _days(date_from - timedelta(days=1), date_to + timedelta(days=1)):
-            period = resolve_period(config.periods, emp.department, day)
+            period = resolve_period(config.periods, emp.department, day, emp.emp_code)
             if period is None:
                 continue
             for code in period.shift_codes:
@@ -70,7 +70,7 @@ def compute(
                 results.append(_unscheduled(emp, day, orphans_by_day[day], holiday_name))
             if day in by_day or day in orphans_by_day:
                 continue
-            period = resolve_period(config.periods, emp.department, day)
+            period = resolve_period(config.periods, emp.department, day, emp.emp_code)
             if holiday:
                 status = Status.HOLIDAY
             elif period is None:

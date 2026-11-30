@@ -63,7 +63,8 @@ plus lateness, early departure, absences and worked hours.
 - **Production:** rotating 3×8: 06:00–14:00, 14:00–22:00, 22:00–06:00.
 - **Administration:** Mon–Fri about 08:00/08:30–17:00, Saturday about 08:00–13:00,
   Sunday off. Summer (July–August) single session until about 14:00–15:00.
-- **Gardiennage:** 18:00–06:00.
+- **Gardiennage:** two fixed shifts, **client confirmed** (session 5): day 06:00–18:00
+  (Ali Khadhraoui 223) and night 18:00–06:00 (Youssef Kouki 227).
 - Public holidays visible in the data: 25 July, 15 October. Seed Tunisia's fixed-date holidays.
 - Pending client confirmations: official start times, tolerance, summer dates and hours,
   Saturday hours.
@@ -167,6 +168,23 @@ Tables use `QTableView` + `QAbstractTableModel` + `QSortFilterProxyModel`.
   `%APPDATA%\ZKReport\crash.log` and shows them (no console in a windowed exe).
 - The same spec was verified on Linux: frozen binary loads the binary libpq driver, tzdata,
   keyring and the full UI, and starts without errors.
+
+## Decisions (session 5, production feedback)
+- **Gardiennage bug**: the seed had one night shift 18–06 for the whole department, so the
+  day guard's 06:00 arrivals were read as departures of the previous evening (reversed times,
+  day shifted by −1). Punches 12 h apart fit both orientations: the data alone cannot decide.
+- **Per-employee plannings**: `SchedulePeriod.emp_code`; an employee with own periods no
+  longer follows the department's (`engine/scheduling.py: periods_for`). Edited in
+  Paramètres > Horaires ("S'applique à : département / employé"). SQLite column added by
+  `SettingsStore._migrate()` (existing installs keep their data; seeds run only once, so
+  existing installs must set the guard plannings in Paramètres).
+- Seeds: shifts `GARD_J` 06–18 and `GARD_N` 18–06; Gardiennage department = `GARD_N`,
+  employee 223 = `GARD_J`. Test data: `tests/fixtures/gardiennage_punches.csv`
+  (`tools/build_gardiennage_fixture.py`, from `docs/checks.txt`).
+- **Open**: Latifa Aouini, matricule 187, punches but is not found in the app. 187 is absent
+  from the exported data; likely no `personnel_employee` record (the app ignores punches of
+  badges without an employee record) or a resignation. Waiting for the client's read-only
+  query results.
 
 ## Code map
 - `src/zkreport/engine/`: pure Python (guarded by `tests/test_engine_purity.py`).

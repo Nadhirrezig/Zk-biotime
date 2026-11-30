@@ -30,7 +30,8 @@ DEFAULT_SHIFTS = (
     ShiftDef("PRD_M", "Production matin", time(6, 0), time(14, 0)),
     ShiftDef("PRD_A", "Production après-midi", time(14, 0), time(22, 0)),
     ShiftDef("PRD_N", "Production nuit", time(22, 0), time(6, 0)),
-    ShiftDef("GARD", "Gardiennage", time(18, 0), time(6, 0)),
+    ShiftDef("GARD_J", "Gardiennage jour", time(6, 0), time(18, 0)),
+    ShiftDef("GARD_N", "Gardiennage nuit", time(18, 0), time(6, 0)),
 )
 
 DEFAULT_PERIODS = (
@@ -39,7 +40,11 @@ DEFAULT_PERIODS = (
     SchedulePeriod("Administration", ("ADM_ETE",), MON_FRI, valid_from=(7, 1), valid_to=(8, 31),
                    priority=10, name="Administration été (séance unique)"),
     SchedulePeriod("Production", ("PRD_M", "PRD_A", "PRD_N"), ALL_DAYS, name="Production 3x8"),
-    SchedulePeriod("Gardiennage", ("GARD",), ALL_DAYS, name="Gardiennage"),
+    # Client confirmed (session 5): two fixed guard shifts. The department default is the
+    # night shift; a day guard gets his own planning (editable in Paramètres > Horaires).
+    SchedulePeriod("Gardiennage", ("GARD_N",), ALL_DAYS, name="Gardiennage nuit"),
+    SchedulePeriod("Gardiennage", ("GARD_J",), ALL_DAYS, name="Ali Khadhraoui : jour",
+                   emp_code="223"),
 )
 
 # Fixed-date Tunisian public holidays (recurring) + 2026 lunar holidays (estimated dates).

@@ -180,3 +180,34 @@ def test_settings_dialog_save_and_connection_error(app, store, monkeypatch):
     dialog._save()
     assert store.get_int("duplicate_window_min") == 7
     assert store.get("db_host") == "127.0.0.1"
+
+
+def test_period_dialog_targets_an_employee(app, store):
+    from zkreport.engine.models import SchedulePeriod
+    from zkreport.ui.settings_dialog import PeriodDialog
+
+    employees = [("223", "Ali ben mohamed Khadhraoui", "Gardiennage"),
+                 ("227", "Youssef Kouki", "Gardiennage")]
+    dialog = PeriodDialog([("GARD_J", "Gardiennage jour"), ("GARD_N", "Gardiennage nuit")],
+                          ["Gardiennage"], None, employees=employees)
+    assert not dialog.employee.isEnabled()
+    dialog.for_employee.setChecked(True)
+    assert dialog.employee.isEnabled() and not dialog.department.isEnabled()
+    dialog.employee.setCurrentIndex(dialog.employee.findData("223"))
+    for check in dialog.day_checks:
+        check.setChecked(True)
+    dialog.shifts.item(0).setCheckState(dialog.shifts.item(0).checkState().Checked)
+    dialog._accept()
+    period = dialog.result_period
+    assert (period.emp_code, period.department, period.shift_codes) == (
+        "223", "Gardiennage", ("GARD_J",))
+
+    typed = PeriodDialog([("GARD_J", "Gardiennage jour")], [], None, employees=employees)
+    typed.for_employee.setChecked(True)
+    typed.employee.setEditText("187")          # matricule typed, not in the list
+    assert typed.selected_emp_code() == "187"
+
+    settings = SettingsDialog(store, ["Gardiennage"], employees=employees)
+    labels = [settings.period_table.item(r, 0).text()
+              for r in range(settings.period_table.rowCount())]
+    assert "Employé 223 – Ali ben mohamed Khadhraoui" in labels
